@@ -1,4 +1,5 @@
 """Continuous local probes with optional supervision of one demo child."""
+import sender
 import argparse
 import csv
 import json
@@ -45,6 +46,7 @@ def monitor(port, interval, manage):
     failures = successes = attempts = 0
     verifying = False
     deadline = time.monotonic()
+    stop_upload = sender.start()
     try:
         with (folder / "metrics.csv").open("x", newline="") as metrics, (folder / "events.jsonl").open("x") as events:
             def event(kind):
@@ -59,12 +61,13 @@ def monitor(port, interval, manage):
             while True:
                 row = collect_metrics()
                 state, code, ms = probe(port)
-                row.update(run_id=run_id, status=state, http_code=code, latency_ms=ms)
+                row.update(sample_id=str(uuid4()), run_id=run_id, status=state, http_code=code, latency_ms=ms)
                 if writer is None:
                     writer = csv.DictWriter(metrics, fieldnames=list(row))
                     writer.writeheader()
                 writer.writerow(row)
                 metrics.flush()
+                sender.enqueue(row)
                 print(f"{state} | CPU {row['cpu_pct']}% | HTTP {code} | latency {ms} ms", flush=True)
                 if state != previous:
                     event("STATE_" + state)
@@ -92,6 +95,7 @@ def monitor(port, interval, manage):
     except KeyboardInterrupt:
         print("Monitoring stopped")
     finally:
+        stop_upload.set()
         if child and child.poll() is None:
             child.terminate()
             try:
