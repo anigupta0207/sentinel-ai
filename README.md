@@ -1,37 +1,36 @@
-# SentinelAI • Step 3
-A local FastAPI telemetry backend for your existing monitor. Python 3.10+ required. Keep your earlier folders and CSV files. This release starts a fresh database.
+# SentinelAI • Lab 4 — Understanding your data
+Open the extracted sentinel-ai-step4 folder in VS Code. Python 3.10+ is required. The Step 3 app is included. LAB3.md explains how to start it. The experiment runs offline and never writes to the input database.
 
-## Run on macOS
-Open the extracted sentinel-ai-step3 folder in VS Code. Stop previous lab processes on ports 8765 and 8000. Run these commands in terminal A.
+## First run on macOS
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m unittest -v
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+python dataset.py
+open reports/synthetic/overview.png
+python -m unittest -q
 ```
-Visit http://127.0.0.1:8000/health to check database access. Open http://127.0.0.1:8000/docs for Swagger UI. An empty list at /metrics is normal before the first upload.
+The first run needs no server. The fixed seed produces 12 simulated sessions at two-second intervals. Six healthy runs include legitimate busy periods. Six more contain scheduled delays, intermittent HTTP errors and outages. The scheduled scenario is independent of the monitor rule. A delay below 500 ms can still return UP. This is a teaching dataset with repeated timing patterns. It cannot establish production performance.
 
-Open terminal B in the same folder.
+## Use your own readings
+If the old and new project folders are siblings, run:
 ```bash
-source .venv/bin/activate
-python monitor.py --manage
+python dataset.py --db "../sentinel-ai-step3/data/sentinel.db"
+open reports/local/overview.png
 ```
-This starts the local demo service on port 8765 and a separate monitor. Enter commands in B even as the output scrolls. Start with slow, then error, normal and crash, leaving 6 seconds between commands. Wait for RECOVERED. A second simulated crash requires manual review. Only exit code 42 of the managed child permits a restart. A DOWN probe alone cannot authorize it. To use a manually managed service, run python server.py separately and omit --manage.
+Otherwise type python dataset.py --db followed by a space, drag the old sentinel.db from Finder into Terminal and press Return. For data collected using the app inside this folder use python dataset.py --db data/sentinel.db. Do not move the live database or copy your agent key. Each run refreshes only the selected report directory. Run from the project root.
 
-## Follow one reading
-1. collector.py reads CPU, memory and disk. monitor.py checks the demo endpoint and adds a run ID, unique sample ID and probe result. It flushes the CSV and places a copy in data/outbox.db.
-2. sender.py runs in a background thread. It posts JSON to /metrics with X-Agent-Key from data/agent.key. The API creates that file automatically. Keep it private. Both processes use the same project folder.
-3. backend/main.py validates the payload with Pydantic. A DOWN row has null latency and HTTP code. A completed 503 response is ERROR. Invalid data returns 422. Missing or incorrect credentials return 401.
-4. backend/storage.py defines the SQLite table and indexes. A primary key makes repeating an identical POST safe. Conflicting data with the same ID returns 409. The sender removes the queue entry after acknowledgement.
-5. In Swagger, expand GET /metrics, click Try it out, set limit to 5 and click Execute. Try status DOWN. GET /summary counts samples, not distinct incidents. Both accept run_id. Refresh the browser to see new data. The events.jsonl file remains local.
+## Read the outputs
+- summary.txt counts raw, excluded and retained observations. UP, SLOW, ERROR and DOWN are rule outputs. Local observations carry no independently verified fault labels.
+- clean.csv is sorted by UTC time. The cleaner checks ranges, timestamps and probe consistency and keeps the first valid row per sample ID.
+- statistics.csv gives count, average, standard deviation, quartiles and extremes. Latency statistics use responses only. A missing response cannot be assigned a duration of zero.
+- overview.png shows utilization and response times in the latest run and status counts across all runs. Crosses mark no response. Compare the first two panels around a delay. Does CPU alone explain the latency?
+- windows.csv uses the six most recent samples from the same run including the current sample. Six samples two seconds apart span ten seconds. A gap over ten seconds resets the window. Short segments yield no rows. The first five rows per segment serve as history.
 
-## Offline exercise
-Stop only terminal A with Ctrl+C. Leave B running for 10 seconds and watch the queue warning. Restart Uvicorn in A. Allow 10 seconds for reconnection. Check /summary and /metrics. The monitor retries with delays up to eight seconds. If stopped, queued samples resume on the next monitor launch. To count pending rows from the project folder, use:
-```bash
-python -c "import sqlite3; print(sqlite3.connect('data/outbox.db').execute('SELECT COUNT(*) FROM pending').fetchone())"
-```
-A count of zero after syncing means no pending rows. Stop B and then A with Ctrl+C.
+## Prepare for ML
+Open dataset.py and follow simulate or extract, clean, prepare, then report in plots.py. Each feature row stores CPU average and peak, memory average and change in percentage points, disk average, median and peak response time, fraction of all checks returning HTTP 400 or above, and fraction missing a response. If all six probes fail, both latency fields stay blank. For model training, fit any imputer on training data only and retain missing_fraction.
 
-## Scope
-Local single-user teaching lab. Reads are open to local clients. Keep the API bound to loopback. Use one monitor per project directory. Persistent rejection of a queued row blocks later uploads until investigated. Storage has no automatic retention limit. Do not publish data/, runs/ or credentials. CSV and SQLite are separate writes. An abrupt shutdown between them can leave a CSV-only reading. Model training and automatic diagnosis come later.
+Use only FEATURES for model inputs. Keep IDs, time, scenario, split and rule outputs out of the feature matrix. Scenario is the state at the window endpoint. Transitions may contain readings from two states. Local splits follow session start order with whole sessions kept together. Fewer than three sessions get explore only. Check split sizes and manually identify healthy training periods. A split name does not guarantee a clean baseline. Avoid overlapping collection runs and freeze the split before comparing models.
+
+## Exercise
+Find a synthetic outage in clean.csv. Check how missing_fraction moves from 1/6 to 1 over six consecutive failures in windows.csv. Then locate the first normal reading after the outage. Explain why its window can still look unusual.
