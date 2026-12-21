@@ -1,36 +1,23 @@
-# SentinelAI • Lab 4 — Understanding your data
-Open the extracted sentinel-ai-step4 folder in VS Code. Python 3.10+ is required. The Step 3 app is included. LAB3.md explains how to start it. The experiment runs offline and never writes to the input database.
-
-## First run on macOS
+# SentinelAI • Step 5 — Train and evaluate Isolation Forest
+Open this extracted directory in VS Code. Use Python 3.10+ on macOS.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python dataset.py
-open reports/synthetic/overview.png
+python train.py
 python -m unittest -q
+open reports/model
 ```
-The first run needs no server. The fixed seed produces 12 simulated sessions at two-second intervals. Six healthy runs include legitimate busy periods. Six more contain scheduled delays, intermittent HTTP errors and outages. The scheduled scenario is independent of the monitor rule. A delay below 500 ms can still return UP. This is a teaching dataset with repeated timing patterns. It cannot establish production performance.
+No database or running API is required. This offline experiment regenerates synthetic observations in memory. LAB4.md describes optional read-only analysis of your own data. LAB3.md covers the separate monitoring app. The monitor still uses its existing rule for one controlled recovery.
 
-## Use your own readings
-If the old and new project folders are siblings, run:
-```bash
-python dataset.py --db "../sentinel-ai-step3/data/sentinel.db"
-open reports/local/overview.png
-```
-Otherwise type python dataset.py --db followed by a space, drag the old sentinel.db from Finder into Terminal and press Return. For data collected using the app inside this folder use python dataset.py --db data/sentinel.db. Do not move the live database or copy your agent key. Each run refreshes only the selected report directory. Run from the project root.
+## Trace one training run
+1. dataset.py simulates healthy runs followed by sessions with faults. prepare() builds six-reading windows within each session. Nine numeric features enter the model. No status, scenario, ID or split is a feature.
+2. train.py fits median imputation and 200 randomized isolation trees on 1,770 normal windows. A point isolated with fewer random splits tends to be more unusual. Negating score_samples makes higher scores more unusual. The score is not a probability.
+3. Use 885 validation windows to choose the threshold that maximizes F1. Training is unsupervised. Threshold selection uses validation labels. The stricter alternative puts the cutoff just above the 99th percentile of healthy validation scores. This second experiment was added after reviewing the original test results.
+4. Test on 885 windows from different sessions. Compare the existing rule (any non-UP response), each forest threshold and their OR combinations. A positive window means the simulator scheduled a fault at its endpoint. A healthy response during an intermittent incident can still be labelled positive. Overlapping windows are correlated. Counts represent windows, not distinct incidents.
+5. Recheck frozen settings on new random draws with seed 719. This uses the same fault schedule and generator, so it says little about production performance.
 
-## Read the outputs
-- summary.txt counts raw, excluded and retained observations. UP, SLOW, ERROR and DOWN are rule outputs. Local observations carry no independently verified fault labels.
-- clean.csv is sorted by UTC time. The cleaner checks ranges, timestamps and probe consistency and keeps the first valid row per sample ID.
-- statistics.csv gives count, average, standard deviation, quartiles and extremes. Latency statistics use responses only. A missing response cannot be assigned a duration of zero.
-- overview.png shows utilization and response times in the latest run and status counts across all runs. Crosses mark no response. Compare the first two panels around a delay. Does CPU alone explain the latency?
-- windows.csv uses the six most recent samples from the same run including the current sample. Six samples two seconds apart span ten seconds. A gap over ten seconds resets the window. Short segments yield no rows. The first five rows per segment serve as history.
+## Inspect results
+metrics.json contains scores, thresholds and confusion counts. TP means a caught fault window, FP a false alert, FN a missed fault, TN a correctly quiet window. Precision = TP/(TP+FP). Recall = TP/(TP+FN). F1 is their harmonic mean. predictions.csv and fresh_predictions.csv show each decision. by_scenario.csv groups the initial results. The archive includes example reports. Running train.py refreshes them and generates artifacts/forest.joblib locally. Load only trusted models in compatible environments.
 
-## Prepare for ML
-Open dataset.py and follow simulate or extract, clean, prepare, then report in plots.py. Each feature row stores CPU average and peak, memory average and change in percentage points, disk average, median and peak response time, fraction of all checks returning HTTP 400 or above, and fraction missing a response. If all six probes fail, both latency fields stay blank. For model training, fit any imputer on training data only and retain missing_fraction.
-
-Use only FEATURES for model inputs. Keep IDs, time, scenario, split and rule outputs out of the feature matrix. Scenario is the state at the window endpoint. Transitions may contain readings from two states. Local splits follow session start order with whole sessions kept together. Fewer than three sessions get explore only. Check split sizes and manually identify healthy training periods. A split name does not guarantee a clean baseline. Avoid overlapping collection runs and freeze the split before comparing models.
-
-## Exercise
-Find a synthetic outage in clean.csv. Check how missing_fraction moves from 1/6 to 1 over six consecutive failures in windows.csv. Then locate the first normal reading after the outage. Explain why its window can still look unusual.
+The rule won this benchmark. failed_fraction and missing_fraction were always zero in healthy training, so the forest cannot split on them. Fully absent latency is imputed to ordinary values. The strict threshold can miss nearly all faults. Keep ML in observation mode. For the next experiment, vary incident timing and workload, collect independent labelled runs and evaluate latency changes separately from explicit service outages. Compare false alerts per hour before automating any action.
