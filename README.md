@@ -1,23 +1,70 @@
-# SentinelAI • Step 5 — Train and evaluate Isolation Forest
-Open this extracted directory in VS Code. Use Python 3.10+ on macOS.
+# Sentinel AI
+
+A local Docker recovery lab that combines a Random Forest detector, retrieval over earlier incident reports, and a tool-calling language model. The demo crashes a disposable service twice. The first incident tests recovery. The second tests whether the system can refuse another restart and record an escalation.
+
+![Dashboard showing a recovered incident and an escalated incident in a simulated test](docs/dashboard.png)
+
+*The screenshot uses simulated test data. Its timings are for UI testing only.*
+
+## Try it locally
+
+Use Python 3.12 on macOS or Linux. From the repository root, create an isolated environment, train the model, and run the self-test.
+
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-python train.py
-python -m unittest -q
-open reports/model
+python -m pip install -r sentinel/requirements.txt
+python sentinel/train.py
+python sentinel/run.py --self-test
 ```
-No database or running API is required. This offline experiment regenerates synthetic observations in memory. LAB4.md describes optional read-only analysis of your own data. LAB3.md covers the separate monitoring app. The monitor still uses its existing rule for one controlled recovery.
 
-## Trace one training run
-1. dataset.py simulates healthy runs followed by sessions with faults. prepare() builds six-reading windows within each session. Nine numeric features enter the model. No status, scenario, ID or split is a feature.
-2. train.py fits median imputation and 200 randomized isolation trees on 1,770 normal windows. A point isolated with fewer random splits tends to be more unusual. Negating score_samples makes higher scores more unusual. The score is not a probability.
-3. Use 885 validation windows to choose the threshold that maximizes F1. Training is unsupervised. Threshold selection uses validation labels. The stricter alternative puts the cutoff just above the 99th percentile of healthy validation scores. This second experiment was added after reviewing the original test results.
-4. Test on 885 windows from different sessions. Compare the existing rule (any non-UP response), each forest threshold and their OR combinations. A positive window means the simulator scheduled a fault at its endpoint. A healthy response during an intermittent incident can still be labelled positive. Overlapping windows are correlated. Counts represent windows, not distinct incidents.
-5. Recheck frozen settings on new random draws with seed 719. This uses the same fault schedule and generator, so it says little about production performance.
+Training generates a local model from seeded synthetic sessions. Load only artifacts you trained yourself. The self-test uses the trained model and simulated Docker and Ollama responses. The compiled React interface is included.
 
-## Inspect results
-metrics.json contains scores, thresholds and confusion counts. TP means a caught fault window, FP a false alert, FN a missed fault, TN a correctly quiet window. Precision = TP/(TP+FP). Recall = TP/(TP+FN). F1 is their harmonic mean. predictions.csv and fresh_predictions.csv show each decision. by_scenario.csv groups the initial results. The archive includes example reports. Running train.py refreshes them and generates artifacts/forest.joblib locally. Load only trusted models in compatible environments.
+### Run the recovery exercise
 
-The rule won this benchmark. failed_fraction and missing_fraction were always zero in healthy training, so the forest cannot split on them. Fully absent latency is imputed to ordinary values. The strict threshold can miss nearly all faults. Keep ML in observation mode. For the next experiment, vary incident timing and workload, collect independent labelled runs and evaluate latency changes separately from explicit service outages. Compare false alerts per hour before automating any action.
+Start Docker with a local context and start Ollama. The initial downloads require internet access and several gigabytes of local storage.
+
+```bash
+ollama pull qwen2.5:7b
+ollama pull nomic-embed-text
+python sentinel/run.py --demo
+```
+
+Open [the dashboard](http://127.0.0.1:8014). The exercise builds a temporary image and signals only its own disposable container. Allow time for inference. Look for `lab_pass` and the two incident outcomes. Press Ctrl+C when finished. Use `python sentinel/run.py` to review reports later.
+
+A clean first run uses current evidence only. Run the exercise again to retrieve prior successful lab history. The final HTTP status can remain DOWN because the second incident should escalate. An escalation is a local audit entry. No on-call notification is sent.
+
+## How decisions work
+
+1. The collector combines host CPU, memory and disk measurements with HTTP observations from the demo container. A six-sample window produces nine features.
+2. A DOWN probe and a score of at least 0.35 open the agent workflow. Missing or insufficient evidence leads to review.
+3. Nomic embeddings rank earlier audit summaries by cosine similarity. Qwen receives up to three retrieved summaries and current evidence. Pydantic checks the diagnosis and evidence references.
+4. The agent can request inspection, health checks, a restart or escalation. Python validates the container ID and ownership label. A restart requires inspection, three DOWN probes, an exited process with simulated code 42, no recorded OOM kill and an unused restart budget.
+5. Three UP probes and a running container verify recovery. The one-restart budget covers both incidents in the exercise. Metrics, scores, diagnoses and the audit timeline stay under `reports/step14_4/`.
+
+## Evaluation
+
+Run `python sentinel/benchmark.py` for a roughly two-minute local comparison using HTTP 503 responses, slow responses and refused connections. The script writes CSV and JSON under `reports/step14_2/`. It leaves the configured threshold unchanged.
+
+| Experiment | Result | Interpretation |
+|---|---|---|
+| Synthetic held-out test | Random Forest F1 0.849, HTTP rule F1 0.822 | 1,175 scored windows across five held-out sessions using synthetic scenario labels |
+| Local threshold trial | F1 0.828 at 0.2277 and 0.957 at 0.35 | One controlled Mac run with 38 scored windows after excluding recovery windows |
+
+The experiments use different labels and datasets. The local trial helped select the threshold. Its result is exploratory and needs independent validation. See [evaluation details](docs/evaluation.md).
+
+## Repository guide
+
+| Path | Responsibility |
+|---|---|
+| [sentinel/run.py](sentinel/run.py) | Start the dashboard, tests or integrated lab |
+| [sentinel/ml](sentinel/ml) | Collect measurements and score rolling windows |
+| [sentinel/agent](sentinel/agent) | Retrieve evidence, call tools and enforce policy |
+| [sentinel/backend](sentinel/backend) | Read-only FastAPI endpoints |
+| [sentinel/frontend](sentinel/frontend) | React dashboard and compiled assets |
+| [sentinel/tests](sentinel/tests) | Recovery policy, sampling and run isolation |
+| [Operations guide](sentinel/README.md) | Docker Compose dashboard, configuration and troubleshooting |
+
+## Limits
+
+This project models a known, injected process exit. It does not predict future crashes or repair arbitrary production servers. The agent runs on the host with access to Docker. Keep Docker local and the unauthenticated dashboard on loopback. The optional Compose service mounts report folders read-only and has no Docker socket. The lab has no external alerting, multi-host coordination or persistent restart budget across executions.

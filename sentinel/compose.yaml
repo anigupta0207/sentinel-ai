@@ -1,0 +1,11 @@
+services:
+  dashboard:
+    build: .
+    ports:
+      - "127.0.0.1:8014:8014"
+    volumes:
+      - ../reports/step14_3:/app/reports/step14_3:ro
+      - ../reports/step14_4:/app/reports/step14_4:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

@@ -1,0 +1,10 @@
+# Reuse the training environment to preserve scikit-learn model compatibility.
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+psutil>=6,<8
+pydantic>=2.8,<3
+ollama>=0.5,<1
+numpy>=1.24,<3
+pandas>=2.1,<4
+scikit-learn>=1.4,<2
+joblib>=1.3,<2

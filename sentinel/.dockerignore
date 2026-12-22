@@ -1,0 +1,7 @@
+*
+!backend/
+!backend/*.py
+!frontend/
+!frontend/dist/
+!frontend/dist/**
+!config.py
